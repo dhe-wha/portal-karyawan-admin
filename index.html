@@ -137,6 +137,7 @@ dialog::backdrop{background:rgba(10,16,30,.5)}
         <select id="fPT"><option value="">Semua PT</option><option>BJA</option><option>BTL</option><option>IGL</option></select>
         <select id="fLengkap"><option value="">Semua kelengkapan</option><option value="belum">Belum lengkap HP/email</option><option value="lengkap">Sudah lengkap</option></select>
         <button class="sec mini" id="btnReloadData">↻ Muat ulang</button>
+        <button class="sec mini" id="btnExportXlsx">⬇ Export Excel</button>
       </div>
       <div class="tblwrap">
         <table><thead><tr><th>NIK</th><th>Nama</th><th>PT</th><th>Bagian</th><th>Jabatan</th><th>No. WhatsApp</th><th>Email</th><th></th></tr></thead>
@@ -375,9 +376,9 @@ function renderDataStats(){
      <div class="sc o"><div class="n">${em}</div><div class="l">Punya Email</div></div>
      <div class="sc ${siap===t?'g':'r'}"><div class="n">${siap}</div><div class="l">Siap Login (HP+Email)</div></div>`;
 }
-function renderDataTable(){
+function filterKaryawan(){
   const q=$('cari').value.toLowerCase().trim(), pt=$('fPT').value, lk=$('fLengkap').value;
-  let rows=KARYAWAN.filter(k=>{
+  return KARYAWAN.filter(k=>{
     if(pt&&k.perusahaan!==pt)return false;
     if(q&&!(k.nama.toLowerCase().includes(q)||(k.no_karyawan||'').includes(q)))return false;
     const lengkap=adaTelp(k)&&adaEmail(k);
@@ -385,6 +386,9 @@ function renderDataTable(){
     if(lk==='lengkap'&&!lengkap)return false;
     return true;
   });
+}
+function renderDataTable(){
+  let rows=filterKaryawan();
   $('dataInfo').textContent=`Menampilkan ${rows.length} dari ${KARYAWAN.length} karyawan aktif.`;
   $('dataBody').innerHTML=rows.slice(0,500).map(k=>`
     <tr>
@@ -401,6 +405,48 @@ function renderDataTable(){
 }
 $('cari').oninput=renderDataTable; $('fPT').onchange=renderDataTable; $('fLengkap').onchange=renderDataTable;
 $('btnReloadData').onclick=async()=>{await muatKaryawan();renderDataStats();renderDataTable();};
+
+/* Export Excel: karyawan aktif (ikut filter) + anggota keluarga BPJS */
+function muatSheetJS(){
+  if(window.XLSX)return Promise.resolve();
+  return new Promise((ok,gagal)=>{const s=document.createElement('script');
+    s.src='https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';s.onload=ok;s.onerror=()=>gagal(new Error('Gagal memuat library Excel'));document.head.appendChild(s);});
+}
+async function ambilSemua(tabel,kolom,atur){
+  let all=[],from=0;
+  while(true){
+    let q=sb.from(tabel).select(kolom); if(atur)q=atur(q);
+    const {data,error}=await q.range(from,from+999);
+    if(error)throw error;
+    all=all.concat(data); if(data.length<1000)break; from+=1000;
+  }
+  return all;
+}
+$('btnExportXlsx').onclick=async()=>{
+  const btn=$('btnExportXlsx'), label=btn.textContent;
+  btn.disabled=true; btn.textContent='Menyiapkan…';
+  try{
+    await muatSheetJS();
+    const pilih=new Set(filterKaryawan().map(k=>k.id));
+    const kry=(await ambilSemua('karyawan','id,no_ktp,no_karyawan,nama,perusahaan,departemen,jabatan,telp,email,no_jamsostek,no_bpjs',
+      q=>q.eq('status','Aktif').order('perusahaan').order('nama'))).filter(k=>pilih.has(k.id));
+    const kel=await ambilSemua('keluarga_bpjs','id,karyawan_id,nama,hubungan,no_jkn',q=>q.order('karyawan_id').order('id'));
+    const byId={}; kry.forEach(k=>byId[k.id]=k);
+    const kelPer={}; kel.forEach(f=>{if(byId[f.karyawan_id])(kelPer[f.karyawan_id]=kelPer[f.karyawan_id]||[]).push(f);});
+    const s=v=>(v==null?'':String(v));
+    const sh1=[['No','No. KTP','NIK','Nama','PT','Bagian','Jabatan','No. HP','Email','No. BPJS TK (Jamsostek)','No. BPJS Kesehatan','Jml Keluarga']]
+      .concat(kry.map((k,i)=>[i+1,s(k.no_ktp),s(k.no_karyawan),s(k.nama),s(k.perusahaan),cap(k.departemen),cap(k.jabatan),s(k.telp),s(k.email),s(k.no_jamsostek),s(k.no_bpjs),(kelPer[k.id]||[]).length]));
+    const sh2=[['No','NIK','Nama Karyawan','PT','Nama Anggota Keluarga','Hubungan','No. JKN / BPJS Kesehatan']];
+    let n=0; kry.forEach(k=>(kelPer[k.id]||[]).forEach(f=>sh2.push([++n,s(k.no_karyawan),s(k.nama),s(k.perusahaan),s(f.nama),s(f.hubungan),s(f.no_jkn)])));
+    const wb=XLSX.utils.book_new();
+    const ws1=XLSX.utils.aoa_to_sheet(sh1); ws1['!cols']=[5,18,13,30,6,20,24,15,30,20,18,8].map(w=>({wch:w}));
+    const ws2=XLSX.utils.aoa_to_sheet(sh2); ws2['!cols']=[5,13,30,6,30,10,22].map(w=>({wch:w}));
+    XLSX.utils.book_append_sheet(wb,ws1,'Karyawan'); XLSX.utils.book_append_sheet(wb,ws2,'Keluarga');
+    const tgl=new Date().toISOString().slice(0,10);
+    XLSX.writeFile(wb,`karyawan_aktif_${$('fPT').value||'semua'}_${tgl}.xlsx`);
+  }catch(e){console.error(e);alert('Export gagal: '+(e.message||e));}
+  finally{btn.disabled=false;btn.textContent=label;}
+};
 
 window.editKaryawan=(id)=>{
   const k=KARYAWAN.find(x=>x.id===id); if(!k)return;
