@@ -212,6 +212,25 @@ dialog::backdrop{background:rgba(10,16,30,.5)}
   </div>
 </dialog>
 
+<!-- Dialog edit BPJS -->
+<dialog id="dlgBpjs">
+  <div class="dlg-h">Edit No. BPJS</div>
+  <div class="dlg-b">
+    <div id="bpjsNama" style="font-weight:700;color:#1e3a5f"></div>
+    <div id="bpjsNik" style="font-size:.75rem;color:#889;margin-bottom:8px"></div>
+    <label>No. Jamsostek (BPJS TK)</label>
+    <input type="text" id="bpjsTk" style="max-width:100%" inputmode="numeric">
+    <label>No. BPJS Kesehatan</label>
+    <input type="text" id="bpjsKes" style="max-width:100%" inputmode="numeric">
+    <div id="bpjsKel"></div>
+    <div id="bpjsMsg" class="err"></div>
+    <div style="display:flex;gap:8px;margin-top:16px;justify-content:flex-end">
+      <button class="sec" id="bpjsBatal">Batal</button>
+      <button id="bpjsSimpan">Simpan</button>
+    </div>
+  </div>
+</dialog>
+
 <script>
 const SB_URL='https://fergturaafsmuqjuamsq.supabase.co';
 const SB_KEY='sb_publishable_Nlu44F12CAowIpV8qRurew_SMSuMWap';
@@ -526,16 +545,17 @@ async function cariFoto(){
   const list=KARYAWAN.filter(k=>k.nama.toLowerCase().includes(q)||(k.no_karyawan||'').includes(q)).slice(0,8);
   if(!list.length){$('fotoResult').innerHTML='<div class="hint">Tidak ditemukan.</div>';return;}
   $('fotoResult').innerHTML='<div class="hint">Memuat…</div>';
-  let html='';
+  let html=''; window.__bpjs={};
   for(const k of list){
     let fotoUrl=null;
     try{const{data}=await sb.storage.from('foto-karyawan').createSignedUrl(k.no_karyawan+'.jpg',600);fotoUrl=data?.signedUrl;}catch(e){}
     const {data:kel}=await sb.from('keluarga_bpjs').select('*').eq('karyawan_id',k.id).order('id');
     const {data:jm}=await sb.from('karyawan').select('no_jamsostek,no_bpjs').eq('id',k.id).maybeSingle();
+    window.__bpjs[k.id]={k,jm:jm||{},kel:kel||[]};
     html+=`<div class="card" style="margin-bottom:12px"><div style="display:flex;gap:18px">
       ${fotoUrl?`<img src="${fotoUrl}" class="foto">`:`<div class="foto" style="display:flex;align-items:center;justify-content:center;color:#aab;font-size:.7rem;text-align:center">Belum ada foto</div>`}
       <div style="flex:1">
-        <div style="font-weight:700;color:#1e3a5f;font-size:1rem">${k.nama}</div>
+        <div style="display:flex;align-items:center;gap:12px"><div style="font-weight:700;color:#1e3a5f;font-size:1rem">${k.nama}</div><button class="sec mini" onclick="editBpjs('${k.id}')">✎ Edit BPJS</button></div>
         <div style="font-size:.76rem;color:#889;margin-bottom:8px">NIK ${k.no_karyawan} · ${k.perusahaan} · Bagian ${cap(k.departemen)} · Dept ${k.departemen_induk||'-'}</div>
         <div style="font-size:.72rem;font-weight:700;color:#456;text-transform:uppercase;letter-spacing:.4px;margin-bottom:4px">Jaminan Sosial</div>
         <div style="display:flex;gap:40px;font-size:.78rem;margin-bottom:12px"><div><div style="color:#889;font-size:.7rem">No. Jamsostek (BPJS TK)</div><div style="font-weight:600">${(jm&&jm.no_jamsostek)||'-'}</div></div><div><div style="color:#889;font-size:.7rem">BPJS Kesehatan</div><div style="font-weight:600">${(jm&&jm.no_bpjs)||'-'}</div></div></div>
@@ -545,6 +565,36 @@ async function cariFoto(){
   }
   $('fotoResult').innerHTML=html;
 }
+const escAttr=v=>String(v==null?'':v).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
+window.editBpjs=(id)=>{
+  const d=(window.__bpjs||{})[id]; if(!d)return;
+  $('bpjsNama').textContent=d.k.nama; $('bpjsNik').textContent='NIK '+d.k.no_karyawan;
+  $('bpjsTk').value=d.jm.no_jamsostek||''; $('bpjsKes').value=d.jm.no_bpjs||''; $('bpjsMsg').textContent='';
+  $('bpjsKel').innerHTML=d.kel.length?d.kel.map(f=>`<label>No. JKN ${escAttr(cap(f.hubungan))} — ${escAttr(f.nama)}</label>
+    <input type="text" class="bpjsJkn" data-id="${f.id}" value="${escAttr(f.no_jkn)}" style="max-width:100%" inputmode="numeric">`).join(''):'';
+  $('dlgBpjs').dataset.id=id; $('dlgBpjs').showModal();
+};
+$('bpjsBatal').onclick=()=>$('dlgBpjs').close();
+$('bpjsSimpan').onclick=async()=>{
+  const id=$('dlgBpjs').dataset.id, d=window.__bpjs[id]; if(!d)return;
+  const bersih=v=>{v=v.replace(/\s+/g,'').trim();return v||null;};
+  const btn=$('bpjsSimpan'); btn.disabled=true; $('bpjsMsg').textContent='';
+  try{
+    const tk=bersih($('bpjsTk').value), kes=bersih($('bpjsKes').value);
+    if(tk!==(d.jm.no_jamsostek||null)||kes!==(d.jm.no_bpjs||null)){
+      const {data,error}=await sb.from('karyawan').update({no_jamsostek:tk,no_bpjs:kes}).eq('id',id).select('id');
+      if(error)throw error; if(!data||!data.length)throw new Error('Data karyawan tidak terubah (izin ditolak?)');
+    }
+    for(const inp of document.querySelectorAll('#bpjsKel .bpjsJkn')){
+      const f=d.kel.find(x=>String(x.id)===inp.dataset.id), v=bersih(inp.value);
+      if(!f||v===(f.no_jkn||null))continue;
+      const {data,error}=await sb.from('keluarga_bpjs').update({no_jkn:v}).eq('id',f.id).select('id');
+      if(error)throw error; if(!data||!data.length)throw new Error('No. JKN '+f.nama+' tidak terubah (izin ditolak?)');
+    }
+    $('dlgBpjs').close(); cariFoto();
+  }catch(e){$('bpjsMsg').textContent='Gagal menyimpan: '+(e.message||e);}
+  finally{btn.disabled=false;}
+};
 
 /* ---------- UPLOAD SLIP ---------- */
 const drop=$('drop');
