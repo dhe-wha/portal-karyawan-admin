@@ -1,0 +1,4 @@
+# File data karyawan (berisi KTP/BPJS) jangan masuk repo
+*.xlsx
+*.xls
+*.csv
