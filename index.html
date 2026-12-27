@@ -570,9 +570,29 @@ window.editBpjs=(id)=>{
   const d=(window.__bpjs||{})[id]; if(!d)return;
   $('bpjsNama').textContent=d.k.nama; $('bpjsNik').textContent='NIK '+d.k.no_karyawan;
   $('bpjsTk').value=d.jm.no_jamsostek||''; $('bpjsKes').value=d.jm.no_bpjs||''; $('bpjsMsg').textContent='';
-  $('bpjsKel').innerHTML=d.kel.length?d.kel.map(f=>`<label>No. JKN ${escAttr(cap(f.hubungan))} — ${escAttr(f.nama)}</label>
-    <input type="text" class="bpjsJkn" data-id="${f.id}" value="${escAttr(f.no_jkn)}" style="max-width:100%" inputmode="numeric">`).join(''):'';
+  $('bpjsKel').innerHTML=d.kel.map(f=>`<div class="bpjsAda" data-id="${f.id}">
+    <label style="display:flex;justify-content:space-between;align-items:center"><span class="bpjsLbl">No. JKN ${escAttr(cap(f.hubungan))} — ${escAttr(f.nama)}</span>
+      <button type="button" class="sec mini bpjsHapus" onclick="toggleHapusKel(this)">🗑 Hapus</button></label>
+    <input type="text" class="bpjsJkn" value="${escAttr(f.no_jkn)}" style="max-width:100%" inputmode="numeric"></div>`).join('')
+    +`<div id="bpjsBaru"></div><button type="button" class="sec mini" style="margin-top:12px" onclick="tambahKel()">+ Tambah anggota keluarga</button>`;
   $('dlgBpjs').dataset.id=id; $('dlgBpjs').showModal();
+};
+window.toggleHapusKel=(btn)=>{
+  const row=btn.closest('.bpjsAda'), hapus=row.dataset.hapus!=='1';
+  row.dataset.hapus=hapus?'1':''; btn.textContent=hapus?'↶ Batal hapus':'🗑 Hapus';
+  row.querySelector('.bpjsLbl').style.textDecoration=hapus?'line-through':'';
+  row.querySelector('.bpjsLbl').style.color=hapus?'#c0392b':'';
+  row.querySelector('.bpjsJkn').disabled=hapus;
+};
+window.tambahKel=()=>{
+  const div=document.createElement('div'); div.className='bpjsNew';
+  div.style.cssText='border:1px dashed #c9d3e0;border-radius:8px;padding:8px 10px;margin-top:10px';
+  div.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center;font-size:.75rem;font-weight:700;color:#456">Anggota baru
+      <button type="button" class="sec mini" onclick="this.closest('.bpjsNew').remove()">✕</button></div>
+    <label>Nama</label><input type="text" class="nNama" style="max-width:100%">
+    <label>Hubungan</label><select class="nHub" style="max-width:100%"><option value="ISTRI">Istri</option><option value="SUAMI">Suami</option><option value="ANAK" selected>Anak</option></select>
+    <label>No. JKN</label><input type="text" class="nJkn" style="max-width:100%" inputmode="numeric">`;
+  $('bpjsBaru').appendChild(div); div.querySelector('.nNama').focus();
 };
 $('bpjsBatal').onclick=()=>$('dlgBpjs').close();
 $('bpjsSimpan').onclick=async()=>{
@@ -580,16 +600,32 @@ $('bpjsSimpan').onclick=async()=>{
   const bersih=v=>{v=v.replace(/\s+/g,'').trim();return v||null;};
   const btn=$('bpjsSimpan'); btn.disabled=true; $('bpjsMsg').textContent='';
   try{
+    const baru=[...document.querySelectorAll('#bpjsBaru .bpjsNew')].map(n=>({
+      karyawan_id:id, nama:n.querySelector('.nNama').value.trim().toUpperCase(),
+      hubungan:n.querySelector('.nHub').value, no_jkn:bersih(n.querySelector('.nJkn').value)}));
+    if(baru.some(b=>!b.nama))throw new Error('Nama anggota baru wajib diisi');
+    const hapus=[...document.querySelectorAll('#bpjsKel .bpjsAda')].filter(r=>r.dataset.hapus==='1')
+      .map(r=>d.kel.find(x=>String(x.id)===r.dataset.id)).filter(Boolean);
+    if(hapus.length&&!confirm('Hapus '+hapus.length+' anggota keluarga?\n'+hapus.map(f=>'- '+f.nama).join('\n')))return;
     const tk=bersih($('bpjsTk').value), kes=bersih($('bpjsKes').value);
     if(tk!==(d.jm.no_jamsostek||null)||kes!==(d.jm.no_bpjs||null)){
       const {data,error}=await sb.from('karyawan').update({no_jamsostek:tk,no_bpjs:kes}).eq('id',id).select('id');
       if(error)throw error; if(!data||!data.length)throw new Error('Data karyawan tidak terubah (izin ditolak?)');
     }
-    for(const inp of document.querySelectorAll('#bpjsKel .bpjsJkn')){
-      const f=d.kel.find(x=>String(x.id)===inp.dataset.id), v=bersih(inp.value);
+    for(const row of document.querySelectorAll('#bpjsKel .bpjsAda')){
+      if(row.dataset.hapus==='1')continue;
+      const f=d.kel.find(x=>String(x.id)===row.dataset.id), v=bersih(row.querySelector('.bpjsJkn').value);
       if(!f||v===(f.no_jkn||null))continue;
       const {data,error}=await sb.from('keluarga_bpjs').update({no_jkn:v}).eq('id',f.id).select('id');
       if(error)throw error; if(!data||!data.length)throw new Error('No. JKN '+f.nama+' tidak terubah (izin ditolak?)');
+    }
+    for(const f of hapus){
+      const {data,error}=await sb.from('keluarga_bpjs').delete().eq('id',f.id).select('id');
+      if(error)throw error; if(!data||!data.length)throw new Error(f.nama+' tidak terhapus (izin ditolak?)');
+    }
+    if(baru.length){
+      const {data,error}=await sb.from('keluarga_bpjs').insert(baru).select('id');
+      if(error)throw error; if(!data||data.length!==baru.length)throw new Error('Anggota baru tidak tersimpan');
     }
     $('dlgBpjs').close(); cariFoto();
   }catch(e){$('bpjsMsg').textContent='Gagal menyimpan: '+(e.message||e);}
